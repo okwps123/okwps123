@@ -6,7 +6,7 @@ AI 翻译器模块
 基于 LiteLLM 统一接口，支持 100+ AI 提供商
 """
 
-import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -196,7 +196,10 @@ class AITranslator:
             user_prompt = user_prompt.replace("{target_language}", self.target_language)
             user_prompt = user_prompt.replace("{content}", batch_content)
 
-            # 调用 AI API
+            user_prompt += (
+                "\n逐条保留输入的 [数字] 编号，每条译文以原编号开头，"
+                "不要合并、补写或添加解释。"
+            )
             response = self._call_ai(user_prompt)
 
             # 解析批量翻译结果
@@ -204,6 +207,10 @@ class AITranslator:
 
             # 填充结果
             for idx, translated in zip(non_empty_indices, translated_texts):
+                if not translated:
+                    batch_result.results[idx].error = "译文缺失、为空或编号重复"
+                    batch_result.fail_count += 1
+                    continue
                 batch_result.results[idx].translated_text = translated
                 batch_result.results[idx].success = True
                 batch_result.success_count += 1
@@ -234,56 +241,23 @@ class AITranslator:
         Returns:
             List[str]: 翻译结果列表
         """
-        results = []
-        lines = response.strip().split("\n")
+        # 直接按原编号定位，缺失项不能挤占下一条新闻的位置。
+        markers = list(re.finditer(r"(?m)^[ \t]*\[([0-9]+)\]", response))
+        if not markers:
+            # 单条翻译无歧义。多条未编号的回复无法可靠对齐。
+            return [response.strip()] if expected_count == 1 else [""] * expected_count
 
-        current_idx = None
-        current_text = []
-
-        for line in lines:
-            # 尝试匹配 [数字] 格式
-            stripped = line.strip()
-            if stripped.startswith("[") and "]" in stripped:
-                bracket_end = stripped.index("]")
-                try:
-                    idx = int(stripped[1:bracket_end])
-                    # 保存之前的内容
-                    if current_idx is not None:
-                        results.append((current_idx, "\n".join(current_text).strip()))
-                    current_idx = idx
-                    current_text = [stripped[bracket_end + 1:].strip()]
-                except ValueError:
-                    if current_idx is not None:
-                        current_text.append(line)
-            else:
-                if current_idx is not None:
-                    current_text.append(line)
-
-        # 保存最后一条
-        if current_idx is not None:
-            results.append((current_idx, "\n".join(current_text).strip()))
-
-        # 按索引排序并提取文本
-        results.sort(key=lambda x: x[0])
-        translated = [text for _, text in results]
-
-        # 如果解析结果数量不匹配，尝试简单按行分割
-        if len(translated) != expected_count:
-            # 回退：按行分割（去除编号）
-            translated = []
-            for line in lines:
-                stripped = line.strip()
-                if stripped.startswith("[") and "]" in stripped:
-                    bracket_end = stripped.index("]")
-                    translated.append(stripped[bracket_end + 1:].strip())
-                elif stripped:
-                    translated.append(stripped)
-
-        # 确保返回正确数量
-        while len(translated) < expected_count:
-            translated.append("")
-
-        return translated[:expected_count]
+        translated = [""] * expected_count
+        seen = set()
+        for pos, marker in enumerate(markers):
+            number = int(marker.group(1))
+            if not 1 <= number <= expected_count:
+                continue
+            end = markers[pos + 1].start() if pos + 1 < len(markers) else len(response)
+            value = response[marker.end():end].strip()
+            translated[number - 1] = "" if number in seen else value
+            seen.add(number)
+        return translated
 
     def _call_ai(self, user_prompt: str) -> str:
         """调用 AI API（使用 LiteLLM）"""

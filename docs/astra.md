@@ -8,3 +8,7 @@
 4. 先运行 `python -m unittest discover -s tests -p test_ai_client.py`。该测试离线模拟接口。上线前用一条非敏感新闻核对分析结果。
 
 分析和翻译共享客户端。该模式不传 temperature，将 max_tokens 映射为 max_output_tokens（包含推理消耗），请求设置 store=false。若返回 incomplete，检查输出预算。若模型不可用，请同时恢复原模型、密钥、端点和备用列表。
+
+## 批量翻译验收
+
+所有模型共用编号匹配逻辑。多条新闻必须保留 `[1]`、`[2]` 等编号，顺序可以变化。缺失、重复和空译文会单独计为失败，保留原文供回退。整批未编号时无法判断对应关系，只有单条请求接受无编号回复。执行 `python -m unittest discover -s tests` 可离线检查。
