@@ -51,3 +51,30 @@ class AnalysisOutput(unittest.TestCase):
         self.assertTrue(self.analyzer._parse_response(json.dumps(data)).success)
         for invalid in (dict(data, signals=" "), dict(data, extra="x"), {"core_trends":"x"}):
             self.assertFalse(self.analyzer._parse_response(json.dumps(invalid)).success)
+
+    def test_prompt_counts_only_sent_titles(self):
+        from datetime import datetime
+        from unittest.mock import Mock
+        a = self.analyzer
+        a.client.api_key = "fixture"
+        a.include_rss = True
+        a.include_rank_timeline = a.debug = False
+        a.language = "Chinese"
+        a.get_time_func = datetime.now
+        a.max_news = 2
+        a.user_prompt_template = "{news_count}/{rss_count} {news_content} {rss_content}"
+        a._call_ai = Mock(return_value='{"core_trends":"ok"}')
+        hot = [{"word":"hot", "titles":[{"title":" "}, {"title":"valid"}]}]
+        rss = [{"word":"rss", "titles":[{"title":"one"}, {"title":"excluded"}]}]
+        result = a.analyze(hot, rss)
+        prompt = a._call_ai.call_args.args[0]
+        self.assertTrue(prompt.startswith("1/1 "))
+        self.assertEqual(prompt.count("(1条)"), 2)
+        self.assertNotIn("excluded", prompt)
+        self.assertEqual((result.total_news, result.analyzed_news), (4, 2))
+        a.include_rss = False
+        a.analyze(hot, rss)
+        self.assertTrue(a._call_ai.call_args.args[0].startswith("1/0 "))
+        a._call_ai.reset_mock()
+        self.assertFalse(a.analyze([dict(word="empty", titles=[{}, None])]).success)
+        a._call_ai.assert_not_called()

@@ -154,7 +154,9 @@ class AIAnalyzer:
             )
 
         # 准备新闻内容并获取统计数据
-        news_content, rss_content, hotlist_total, rss_total, analyzed_count = self._prepare_news_content(stats, rss_stats)
+        (news_content, rss_content, hotlist_total, rss_total,
+         news_count, rss_count) = self._prepare_news_content(stats, rss_stats)
+        analyzed_count = news_count + rss_count
         total_news = hotlist_total + rss_total
 
         if not news_content and not rss_content:
@@ -180,8 +182,8 @@ class AIAnalyzer:
         user_prompt = user_prompt.replace("{report_mode}", report_mode)
         user_prompt = user_prompt.replace("{report_type}", report_type)
         user_prompt = user_prompt.replace("{current_time}", current_time)
-        user_prompt = user_prompt.replace("{news_count}", str(hotlist_total))
-        user_prompt = user_prompt.replace("{rss_count}", str(rss_total))
+        user_prompt = user_prompt.replace("{news_count}", str(news_count))
+        user_prompt = user_prompt.replace("{rss_count}", str(rss_count))
         user_prompt = user_prompt.replace("{platforms}", ", ".join(platforms) if platforms else "多平台")
         user_prompt = user_prompt.replace("{keywords}", ", ".join(keywords[:20]) if keywords else "无")
         user_prompt = user_prompt.replace("{news_content}", news_content)
@@ -241,7 +243,7 @@ class AIAnalyzer:
         RSS 包含：来源、标题、发布时间
 
         Returns:
-            tuple: (news_content, rss_content, hotlist_total, rss_total, analyzed_count)
+            tuple: (news_content, rss_content, hotlist_total, rss_total, news_count, rss_count)
         """
         news_lines = []
         rss_lines = []
@@ -258,13 +260,14 @@ class AIAnalyzer:
                 word = stat.get("word", "")
                 titles = stat.get("titles", [])
                 if word and titles:
+                    available = self.max_news - news_count
+                    titles = [t for t in titles if isinstance(t, dict)
+                              and isinstance(t.get("title"), str) and t["title"].strip()][:max(0, available)]
+                    if not titles:
+                        continue
                     news_lines.append(f"\n**{word}** ({len(titles)}条)")
                     for t in titles:
-                        if not isinstance(t, dict):
-                            continue
-                        title = t.get("title", "")
-                        if not title:
-                            continue
+                        title = t["title"].strip()
 
                         # 来源
                         source = t.get("source_name", t.get("source", ""))
@@ -315,13 +318,14 @@ class AIAnalyzer:
                 word = stat.get("word", "")
                 titles = stat.get("titles", [])
                 if word and titles:
+                    available = remaining - rss_count
+                    titles = [t for t in titles if isinstance(t, dict)
+                              and isinstance(t.get("title"), str) and t["title"].strip()][:max(0, available)]
+                    if not titles:
+                        continue
                     rss_lines.append(f"\n**{word}** ({len(titles)}条)")
                     for t in titles:
-                        if not isinstance(t, dict):
-                            continue
-                        title = t.get("title", "")
-                        if not title:
-                            continue
+                        title = t["title"].strip()
 
                         # 来源
                         source = t.get("source_name", t.get("feed_name", ""))
@@ -344,9 +348,8 @@ class AIAnalyzer:
 
         news_content = "\n".join(news_lines) if news_lines else ""
         rss_content = "\n".join(rss_lines) if rss_lines else ""
-        total_count = news_count + rss_count
 
-        return news_content, rss_content, hotlist_total, rss_total, total_count
+        return news_content, rss_content, hotlist_total, rss_total, news_count, rss_count
 
     def _call_ai(self, user_prompt: str) -> str:
         """调用 AI API（使用 LiteLLM）"""
