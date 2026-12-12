@@ -422,30 +422,22 @@ class AIAnalyzer:
 
             data = json.loads(json_str)
 
-            # 新版字段解析
-            result.core_trends = data.get("core_trends", "")
-            result.sentiment_controversy = data.get("sentiment_controversy", "")
-            result.signals = data.get("signals", "")
-            result.rss_insights = data.get("rss_insights", "")
-            result.outlook_strategy = data.get("outlook_strategy", "")
-            
-            result.success = True
+            if not isinstance(data, dict):
+                raise ValueError("分析结果必须是 JSON 对象")
+            if not isinstance(data.get("core_trends"), str) or not data["core_trends"].strip():
+                raise ValueError("缺少有效的核心热点态势")
 
-        except json.JSONDecodeError as e:
-            error_context = json_str[max(0, e.pos - 30):e.pos + 30] if json_str and e.pos else ""
-            result.error = f"JSON 解析错误 (位置 {e.pos}): {e.msg}"
-            if error_context:
-                result.error += f"，上下文: ...{error_context}..."
-            # 使用原始响应填充 core_trends，确保有输出
-            result.core_trends = response[:500] + "..." if len(response) > 500 else response
+            fields = ("core_trends", "sentiment_controversy", "signals",
+                      "rss_insights", "outlook_strategy")
+            for field in fields:
+                if not isinstance(data.get(field, ""), str):
+                    raise ValueError(f"{field} 必须为文本")
+            for field in fields:
+                setattr(result, field, data.get(field, "").strip())
             result.success = True
-        except (IndexError, KeyError, TypeError, ValueError) as e:
-            result.error = f"响应解析错误: {type(e).__name__}: {str(e)}"
-            result.core_trends = response[:500] if len(response) > 500 else response
-            result.success = True
-        except Exception as e:
-            result.error = f"解析时发生未知错误: {type(e).__name__}: {str(e)}"
-            result.core_trends = response[:500] if len(response) > 500 else response
-            result.success = True
+        except json.JSONDecodeError as exc:
+            result.error = f"JSON 解析错误 (位置 {exc.pos}): {exc.msg}"
+        except (ValueError, RecursionError) as exc:
+            result.error = f"响应解析错误: {exc}"
 
         return result
