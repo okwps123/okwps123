@@ -9,7 +9,7 @@ AI 客户端模块
 import os
 from typing import Any, Dict, List, Optional
 
-from litellm import completion
+ASTRA_MODEL = "openai/gpt-6.3-astra"
 
 
 class AIClient:
@@ -58,6 +58,10 @@ class AIClient:
             Exception: API 调用失败时抛出异常
         """
         # 构建请求参数
+        if self.model == ASTRA_MODEL:
+            return self._astra(messages, **kwargs)
+
+        from litellm import completion
         params = {
             "model": self.model,
             "messages": messages,
@@ -92,7 +96,41 @@ class AIClient:
         response = completion(**params)
 
         # 提取响应内容
-        return response.choices[0].message.content
+        if not response.choices:
+            raise ValueError("AI 响应缺少候选内容")
+        return self._require_text(response.choices[0].message.content)
+
+    @staticmethod
+    def _require_text(value: Any) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("AI 未返回有效文本")
+        return value
+
+    def _astra(self, messages, **kwargs) -> str:
+        """Use the Responses API directly to avoid legacy chat parameters."""
+        from openai import OpenAI
+
+        valid, error = self.validate_config()
+        if not valid:
+            raise ValueError(error)
+        options = {
+            "api_key": self.api_key,
+            "base_url": self.api_base or "https://api.openai.com/v1",
+            "timeout": kwargs.pop("timeout", self.timeout),
+            "max_retries": kwargs.pop("num_retries", self.num_retries),
+        }
+        limit = kwargs.pop("max_tokens", self.max_tokens)
+        kwargs.pop("temperature", None)
+        if kwargs:
+            raise ValueError("Astra 不支持这些参数: " + ", ".join(sorted(kwargs)))
+        payload = {"model": ASTRA_MODEL.split("/", 1)[1], "input": messages, "store": False}
+        if limit and limit > 0:
+            payload["max_output_tokens"] = limit
+        with OpenAI(**options) as client:
+            response = client.responses.create(**payload)
+        if response.status != "completed":
+            raise ValueError(f"Astra 响应未完成 ({response.status})")
+        return self._require_text(response.output_text)
 
     def validate_config(self) -> tuple[bool, str]:
         """
@@ -104,6 +142,8 @@ class AIClient:
         if not self.model:
             return False, "未配置 AI 模型（model）"
 
+        if self.model == ASTRA_MODEL and self.fallback_models:
+            return False, "Astra 使用独立接口，请清空 fallback_models 或切回原模型"
         if not self.api_key:
             return False, "未配置 AI API Key，请在 config.yaml 或环境变量 AI_API_KEY 中设置"
 

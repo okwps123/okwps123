@@ -326,6 +326,7 @@ ai:
   # 示例:
   #   - deepseek/deepseek-chat (DeepSeek)
   #   - openai/gpt-4o (OpenAI)
+  #   - openai/gpt-6.3-astra (独立 Responses API，见 docs/astra.md)
   #   - gemini/gemini-2.5-flash (Google Gemini)
   #   - anthropic/claude-3-5-sonnet (Anthropic)
   #   - ollama/llama3 (本地 Ollama)
