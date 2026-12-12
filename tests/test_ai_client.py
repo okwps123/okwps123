@@ -59,3 +59,26 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(module.AIClient({}).chat(self.messages), "ok")
         self.assertEqual(self.legacy.completion.call_args.kwargs["model"], "deepseek/deepseek-chat")
         self.create.assert_not_called()
+
+    def test_structured_report(self):
+        self.client.chat(self.messages, report_fields=("a", "b"))
+        fmt = self.create.call_args.kwargs["text"]["format"]
+        self.assertTrue(fmt["strict"])
+        self.assertEqual(fmt["schema"]["required"], ["a", "b"])
+        self.assertFalse(fmt["schema"]["additionalProperties"])
+
+    def test_explicit_endpoint_opt_in(self):
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertTrue(self.client.structured_analysis)
+            self.client.api_base = "https://example.invalid/v1"
+            self.assertFalse(self.client.structured_analysis)
+            with patch.dict("os.environ", AI_STRICT_REPORT="1"):
+                self.assertTrue(self.client.structured_analysis)
+
+    def test_refusal_even_with_text(self):
+        item, part = MagicMock(), MagicMock()
+        item.type, part.type = "message", "refusal"
+        item.content = [part]
+        self.create.return_value.output = [item]
+        with self.assertRaisesRegex(ValueError, "拒绝"):
+            self.client.chat(self.messages)

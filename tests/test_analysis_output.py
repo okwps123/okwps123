@@ -1,9 +1,10 @@
 """Exercise parsing without importing crawler or network dependencies."""
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 
@@ -21,6 +22,7 @@ def load_analyzer():
 class AnalysisOutput(unittest.TestCase):
     def setUp(self):
         self.analyzer = load_analyzer()
+        self.analyzer.client = SimpleNamespace(structured_analysis=False)
 
     def test_reject_invalid_reports(self):
         for raw in ("{}", "[]", '{"core_trends":123}', '{"core_trends":',
@@ -37,3 +39,15 @@ class AnalysisOutput(unittest.TestCase):
         result = self.analyzer._parse_response(tick + 'json\n{"core_trends":" 晚间开放 "}\n' + tick)
         self.assertTrue(result.success)
         self.assertEqual(result.core_trends, "晚间开放")
+
+    def test_duplicate_field(self):
+        raw = '{"core_trends":"a","core_trends":"b"}'
+        self.assertFalse(self.analyzer._parse_response(raw).success)
+
+    def test_strict_template(self):
+        self.analyzer.client.structured_analysis = True
+        data = dict(core_trends="a", sentiment_controversy="b", signals="c",
+                    rss_insights="d", outlook_strategy="e")
+        self.assertTrue(self.analyzer._parse_response(json.dumps(data)).success)
+        for invalid in (dict(data, signals=" "), dict(data, extra="x"), {"core_trends":"x"}):
+            self.assertFalse(self.analyzer._parse_response(json.dumps(invalid)).success)

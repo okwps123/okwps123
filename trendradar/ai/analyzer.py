@@ -14,6 +14,19 @@ from typing import Any, Callable, Dict, List, Optional
 from trendradar.ai.client import AIClient
 
 
+REPORT_FIELDS = ("core_trends", "sentiment_controversy", "signals",
+                 "rss_insights", "outlook_strategy")
+
+
+def _unique_fields(pairs):
+    data = {}
+    for key, value in pairs:
+        if key in data:
+            raise ValueError("分析报告含重复字段")
+        data[key] = value
+    return data
+
+
 @dataclass
 class AIAnalysisResult:
     """AI 分析结果"""
@@ -342,6 +355,8 @@ class AIAnalyzer:
             messages.append({"role": "system", "content": self.system_prompt})
         messages.append({"role": "user", "content": user_prompt})
 
+        if self.client.structured_analysis:
+            return self.client.chat(messages, report_fields=REPORT_FIELDS)
         return self.client.chat(messages)
 
     def _format_time_range(self, first_time: str, last_time: str) -> str:
@@ -420,19 +435,22 @@ class AIAnalyzer:
             if not json_str:
                 raise ValueError("提取的 JSON 内容为空")
 
-            data = json.loads(json_str)
+            data = json.loads(json_str, object_pairs_hook=_unique_fields)
 
             if not isinstance(data, dict):
                 raise ValueError("分析结果必须是 JSON 对象")
             if not isinstance(data.get("core_trends"), str) or not data["core_trends"].strip():
                 raise ValueError("缺少有效的核心热点态势")
 
-            fields = ("core_trends", "sentiment_controversy", "signals",
-                      "rss_insights", "outlook_strategy")
-            for field in fields:
+            if self.client.structured_analysis:
+                if set(data) != set(REPORT_FIELDS):
+                    raise ValueError("报告字段与五段模板不一致")
+                if not all(isinstance(value, str) and value.strip() for value in data.values()):
+                    raise ValueError("报告含空白或非文本段落")
+            for field in REPORT_FIELDS:
                 if not isinstance(data.get(field, ""), str):
                     raise ValueError(f"{field} 必须为文本")
-            for field in fields:
+            for field in REPORT_FIELDS:
                 setattr(result, field, data.get(field, "").strip())
             result.success = True
         except json.JSONDecodeError as exc:

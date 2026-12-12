@@ -106,6 +106,14 @@ class AIClient:
             raise ValueError("AI 未返回有效文本")
         return value
 
+    @property
+    def structured_analysis(self) -> bool:
+        """Enable strict reports on the native endpoint, opt in on compatible hosts."""
+        default = "0" if self.api_base else "1"
+        return self.model == ASTRA_MODEL and os.environ.get(
+            "AI_STRICT_REPORT", default
+        ).strip().lower() in {"1", "true", "yes"}
+
     def _astra(self, messages, **kwargs) -> str:
         """Use the Responses API directly to avoid legacy chat parameters."""
         from openai import OpenAI
@@ -121,15 +129,28 @@ class AIClient:
         }
         limit = kwargs.pop("max_tokens", self.max_tokens)
         kwargs.pop("temperature", None)
+        report_fields = kwargs.pop("report_fields", None)
         if kwargs:
             raise ValueError("Astra 不支持这些参数: " + ", ".join(sorted(kwargs)))
         payload = {"model": ASTRA_MODEL.split("/", 1)[1], "input": messages, "store": False}
+        if report_fields:
+            payload["text"] = {"format": {
+                "type": "json_schema", "name": "news_report", "strict": True,
+                "schema": {
+                    "type": "object", "additionalProperties": False,
+                    "properties": {key: {"type": "string"} for key in report_fields},
+                    "required": list(report_fields),
+                },
+            }}
         if limit and limit > 0:
             payload["max_output_tokens"] = limit
         with OpenAI(**options) as client:
             response = client.responses.create(**payload)
         if response.status != "completed":
             raise ValueError(f"Astra 响应未完成 ({response.status})")
+        for item in response.output or []:
+            if item.type == "message" and any(part.type == "refusal" for part in item.content):
+                raise ValueError("模型拒绝生成本次内容")
         return self._require_text(response.output_text)
 
     def validate_config(self) -> tuple[bool, str]:
